@@ -346,7 +346,7 @@ impl TurnServerProtocol {
         };
         let response = response.finish();
 
-        let Ok(transmit) = self.stun.send(response, transmit.to, now) else {
+        let Ok(transmit) = self.stun.send(response, transmit.from, now) else {
             error!("Failed to send");
             return Err(Self::server_error(msg));
         };
@@ -3335,6 +3335,9 @@ mod tests {
             )
             .unwrap();
         let reply = reply.build();
+        assert_eq!(reply.transport, server.transport());
+        assert_eq!(reply.from, server.listen_address());
+        assert_eq!(reply.to, client_address());
         let msg = Message::from_bytes(&reply.data).unwrap();
         assert!(msg.has_method(BINDING));
         assert!(msg.has_class(MessageClass::Success));
