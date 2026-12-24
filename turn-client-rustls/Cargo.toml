@@ -22,8 +22,7 @@ tracing = { version = "0.1",features = ["std"] }
 tracing-subscriber = "0.3"
 turn-server-rustls = { path = "../turn-server-rustls" }
 rustls = { workspace = true, features = ["ring"] }
-rustls-platform-verifier.workspace = true
-rcgen = "0.14"
+rcgen = "0.14.10"
 
 [features]
 default = ["std"]

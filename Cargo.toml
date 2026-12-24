@@ -35,16 +35,15 @@ turn-server-proto = { version = "0.8.0", path = "turn-server-proto" }
 turn-types = { version = "0.8.0", path = "turn-types", default-features = false }
 api-tests = { path = "api-tests" }
 
-base64 = "0.22"
+
 byteorder = { version = "1", default-features = false }
-stun-proto = { version = "2.0.5", default-features = false }
+stun-proto = { version = "3.0.0", default-features = false }
 stun-types = { version = "2.0.5", default-features = false }
 thiserror = { version = "2", default-features = false }
 tracing = { version = "0.1", default-features = false, features = ["attributes"] }
 tracing-subscriber = "0.3"
 criterion = "0.7"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-rustls-platform-verifier = "0.6"
 smallvec = "1"
 openssl = "0.10"
 

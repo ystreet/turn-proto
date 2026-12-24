@@ -13,7 +13,7 @@ rust-version.workspace = true
 
 [dependencies]
 openssl.workspace = true
-stun-proto = "2"
+stun-proto.workspace = true
 turn-client-proto.workspace = true
 tracing = { version = "0.1", default-features = false, features = ["attributes"] }
 

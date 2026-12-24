@@ -207,7 +207,7 @@ impl TurnServerProtocol {
                         builder.add_attribute(&error).unwrap();
                         let builder = self
                             .auth
-                            .sign_outgoing_message(builder, transmit.from)
+                            .sign_outgoing_message(builder, transmit.from, now)
                             .unwrap();
                         return Err(builder);
                     }
@@ -223,9 +223,9 @@ impl TurnServerProtocol {
                 LongTermServerAuthErrorReason::StaleNonce => {
                     trace!("auth stale nonce");
                     let error = ErrorCode::builder(ErrorCode::STALE_NONCE).build().unwrap();
-                    let nonce_value = self.auth.nonce_for_client(transmit.from).unwrap();
+                    let nonce_value = self.auth.nonce_for_client(transmit.from, now);
                     let realm = Realm::new(self.auth.realm()).unwrap();
-                    let nonce = Nonce::new(nonce_value).unwrap();
+                    let nonce = Nonce::new(&nonce_value).unwrap();
                     let mut builder = Message::builder_error(
                         msg,
                         MessageWriteVec::with_capacity(
@@ -257,7 +257,7 @@ impl TurnServerProtocol {
                     builder.add_attribute(&error).unwrap();
                     let builder = self
                         .auth
-                        .sign_outgoing_message(builder, transmit.from)
+                        .sign_outgoing_message(builder, transmit.from, now)
                         .unwrap();
 
                     Err(builder)
@@ -293,15 +293,17 @@ impl TurnServerProtocol {
         auth: &mut LongTermServerAuth,
         msg: &Message<'_>,
         to: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let builder = Self::bad_request(msg, auth.message_signature_bytes(to, false));
-        auth.sign_outgoing_message(builder, to).unwrap()
+        auth.sign_outgoing_message(builder, to, now).unwrap()
     }
 
     fn allocation_mismatch(
         auth: &mut LongTermServerAuth,
         msg: &Message<'_>,
         to: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let error = ErrorCode::builder(ErrorCode::ALLOCATION_MISMATCH)
             .build()
@@ -316,7 +318,7 @@ impl TurnServerProtocol {
             ),
         );
         response.add_attribute(&error).unwrap();
-        let mut response = auth.sign_outgoing_message(response, to).unwrap();
+        let mut response = auth.sign_outgoing_message(response, to, now).unwrap();
         response.add_fingerprint().unwrap();
         response
     }
@@ -373,6 +375,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -411,14 +414,24 @@ impl TurnServerProtocol {
                 EvenPort::TYPE => even_port = Some(attr),
                 RequestedAddressFamily::TYPE => {
                     if additional_address_family.is_some() {
-                        return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                        return Err(Self::bad_request_signed(
+                            &mut self.auth,
+                            msg,
+                            transmit.from,
+                            now,
+                        ));
                     } else {
                         requested_address_family = Some(attr)
                     }
                 }
                 AdditionalAddressFamily::TYPE => {
                     if requested_address_family.is_some() {
-                        return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                        return Err(Self::bad_request_signed(
+                            &mut self.auth,
+                            msg,
+                            transmit.from,
+                            now,
+                        ));
                     } else {
                         additional_address_family = Some(attr)
                     }
@@ -441,12 +454,20 @@ impl TurnServerProtocol {
                 &unknown_attributes,
                 MessageWriteVec::with_capacity(64),
             );
-            let err = self.auth.sign_outgoing_message(err, transmit.from).unwrap();
+            let err = self
+                .auth
+                .sign_outgoing_message(err, transmit.from, now)
+                .unwrap();
             return Err(err);
         }
 
         let Some(requested_transport) = requested_transport else {
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         };
 
         let allocation_transport = match requested_transport.protocol() {
@@ -463,7 +484,12 @@ impl TurnServerProtocol {
                     || dont_fragment.is_some()
                     || reservation_token.is_some()
                 {
-                    return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                    return Err(Self::bad_request_signed(
+                        &mut self.auth,
+                        msg,
+                        transmit.from,
+                        now,
+                    ));
                 }
                 TransportType::Tcp
             }
@@ -479,7 +505,7 @@ impl TurnServerProtocol {
                 builder.add_attribute(&error).unwrap();
                 let builder = self
                     .auth
-                    .sign_outgoing_message(builder, transmit.from)
+                    .sign_outgoing_message(builder, transmit.from, now)
                     .unwrap();
                 return Err(builder);
             }
@@ -487,7 +513,12 @@ impl TurnServerProtocol {
 
         if let Some(additional) = additional_address_family {
             let Ok(additional) = AdditionalAddressFamily::from_raw(additional) else {
-                return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                return Err(Self::bad_request_signed(
+                    &mut self.auth,
+                    msg,
+                    transmit.from,
+                    now,
+                ));
             };
             /* The server checks if the request contains both
              * REQUESTED-ADDRESS-FAMILY and ADDITIONAL-ADDRESS-FAMILY attributes. If yes,
@@ -509,7 +540,12 @@ impl TurnServerProtocol {
                     requested_address_family.is_some(),
                     even_port.is_some(),
                 );
-                return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                return Err(Self::bad_request_signed(
+                    &mut self.auth,
+                    msg,
+                    transmit.from,
+                    now,
+                ));
             }
             address_families.push(AddressFamily::IPV4);
             address_families.push(additional.family());
@@ -517,11 +553,21 @@ impl TurnServerProtocol {
 
         if let Some(requested) = requested_address_family {
             let Ok(requested) = RequestedAddressFamily::from_raw(requested) else {
-                return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                return Err(Self::bad_request_signed(
+                    &mut self.auth,
+                    msg,
+                    transmit.from,
+                    now,
+                ));
             };
             if reservation_token.is_some() {
                 debug!("RequestedAddressFamily with ReservationToken -> Bad Request");
-                return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                return Err(Self::bad_request_signed(
+                    &mut self.auth,
+                    msg,
+                    transmit.from,
+                    now,
+                ));
             }
             address_families.push(requested.family());
         } else if address_families.is_empty() {
@@ -541,7 +587,12 @@ impl TurnServerProtocol {
              */
             if even_port.is_some() {
                 debug!("ReservationToken with EvenPort -> Bad Request");
-                return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                return Err(Self::bad_request_signed(
+                    &mut self.auth,
+                    msg,
+                    transmit.from,
+                    now,
+                ));
             }
 
             // TODO: further RESERVATION-TOKEN handling
@@ -586,6 +637,7 @@ impl TurnServerProtocol {
         auth: &mut LongTermServerAuth,
         msg: &Message<'_>,
         to: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let error = ErrorCode::builder(ErrorCode::PEER_ADDRESS_FAMILY_MISMATCH)
             .build()
@@ -600,7 +652,7 @@ impl TurnServerProtocol {
             ),
         );
         response.add_attribute(&error).unwrap();
-        let mut response = auth.sign_outgoing_message(response, to).unwrap();
+        let mut response = auth.sign_outgoing_message(response, to, now).unwrap();
         response.add_fingerprint().unwrap();
         response
     }
@@ -622,6 +674,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -661,7 +714,10 @@ impl TurnServerProtocol {
                 &unknown_attributes,
                 MessageWriteVec::with_capacity(64),
             );
-            let err = self.auth.sign_outgoing_message(err, transmit.from).unwrap();
+            let err = self
+                .auth
+                .sign_outgoing_message(err, transmit.from, now)
+                .unwrap();
             return Err(err);
         }
 
@@ -731,7 +787,7 @@ impl TurnServerProtocol {
             builder.add_attribute(&lifetime).unwrap();
             let builder = self
                 .auth
-                .sign_outgoing_message(builder, transmit.from)
+                .sign_outgoing_message(builder, transmit.from, now)
                 .unwrap();
             builder.finish()
         } else {
@@ -740,6 +796,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
         if removed_client {
@@ -782,6 +839,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -799,7 +857,12 @@ impl TurnServerProtocol {
                 | MessageIntegritySha256::TYPE => (),
                 XorPeerAddress::TYPE => {
                     let Ok(xor_peer_addr) = XorPeerAddress::from_raw(attr) else {
-                        return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+                        return Err(Self::bad_request_signed(
+                            &mut self.auth,
+                            msg,
+                            transmit.from,
+                            now,
+                        ));
                     };
                     peer_addresses.push(xor_peer_addr.addr(msg.transaction_id()));
                 }
@@ -817,11 +880,19 @@ impl TurnServerProtocol {
                 &unknown_attributes,
                 MessageWriteVec::with_capacity(64),
             );
-            let err = self.auth.sign_outgoing_message(err, transmit.from).unwrap();
+            let err = self
+                .auth
+                .sign_outgoing_message(err, transmit.from, now)
+                .unwrap();
             return Err(err);
         }
         if peer_addresses.is_empty() {
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         }
 
         for peer_addr in peer_addresses.iter() {
@@ -835,6 +906,7 @@ impl TurnServerProtocol {
                     &mut self.auth,
                     msg,
                     transmit.from,
+                    now,
                 ));
             };
 
@@ -845,6 +917,7 @@ impl TurnServerProtocol {
                     &mut self.auth,
                     msg,
                     transmit.from,
+                    now,
                 ));
             }
 
@@ -872,7 +945,7 @@ impl TurnServerProtocol {
         );
         let builder = self
             .auth
-            .sign_outgoing_message(builder, transmit.from)
+            .sign_outgoing_message(builder, transmit.from, now)
             .unwrap();
         let response = builder.finish();
 
@@ -904,6 +977,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -937,7 +1011,10 @@ impl TurnServerProtocol {
                 &unknown_attributes,
                 MessageWriteVec::with_capacity(64),
             );
-            let err = self.auth.sign_outgoing_message(err, transmit.from).unwrap();
+            let err = self
+                .auth
+                .sign_outgoing_message(err, transmit.from, now)
+                .unwrap();
             return Err(err);
         }
 
@@ -946,7 +1023,12 @@ impl TurnServerProtocol {
 
         let Some(peer_addr) = peer_addr else {
             trace!("No peer address");
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         };
 
         let Some(alloc) = client
@@ -959,6 +1041,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -969,6 +1052,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         }
 
@@ -978,21 +1062,36 @@ impl TurnServerProtocol {
 
         let Some(channel_no) = channel_no else {
             debug!("Bad request: no requested channel id");
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         };
 
         // RFC8656 reduces this range to 0x4000..=0x4fff but we keep the RFC5766 range for
         // backwards compatibility
         if !(0x4000..=0x7fff).contains(&channel_no) {
             trace!("Channel id out of range");
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         }
         if existing
             .as_ref()
             .is_some_and(|existing| existing.id != channel_no)
         {
             trace!("channel peer address does not match channel ID");
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         }
 
         if let Some(existing) = existing.as_mut() {
@@ -1026,7 +1125,7 @@ impl TurnServerProtocol {
         );
         let builder = self
             .auth
-            .sign_outgoing_message(builder, transmit.from)
+            .sign_outgoing_message(builder, transmit.from, now)
             .unwrap();
         let response = builder.finish();
 
@@ -1050,6 +1149,7 @@ impl TurnServerProtocol {
         auth: &mut LongTermServerAuth,
         msg: &Message<'_>,
         to: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let error = ErrorCode::builder(ErrorCode::CONNECTION_ALREADY_EXISTS)
             .build()
@@ -1064,7 +1164,7 @@ impl TurnServerProtocol {
             ),
         );
         response.add_attribute(&error).unwrap();
-        let mut response = auth.sign_outgoing_message(response, to).unwrap();
+        let mut response = auth.sign_outgoing_message(response, to, now).unwrap();
         response.add_fingerprint().unwrap();
         response
     }
@@ -1086,6 +1186,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -1121,12 +1222,20 @@ impl TurnServerProtocol {
                 &unknown_attributes,
                 MessageWriteVec::with_capacity(64),
             );
-            let err = self.auth.sign_outgoing_message(err, transmit.from).unwrap();
+            let err = self
+                .auth
+                .sign_outgoing_message(err, transmit.from, now)
+                .unwrap();
             return Err(err);
         }
 
         let Some(peer_addr) = peer_addr else {
-            return Err(Self::bad_request_signed(&mut self.auth, msg, transmit.from));
+            return Err(Self::bad_request_signed(
+                &mut self.auth,
+                msg,
+                transmit.from,
+                now,
+            ));
         };
 
         let Some(alloc) = client
@@ -1139,6 +1248,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -1149,6 +1259,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         }
 
@@ -1165,6 +1276,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         }
 
@@ -1269,7 +1381,7 @@ impl TurnServerProtocol {
             );
             let err = self
                 .auth
-                .sign_outgoing_message(err, client_transmit.from)
+                .sign_outgoing_message(err, client_transmit.from, now)
                 .unwrap();
             return Err(err);
         }
@@ -1287,6 +1399,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -1299,6 +1412,7 @@ impl TurnServerProtocol {
                 &mut self.auth,
                 msg,
                 transmit.from,
+                now,
             ));
         };
 
@@ -1316,7 +1430,7 @@ impl TurnServerProtocol {
         let msg = Message::builder_success(msg, MessageWriteVec::new());
         let msg = self
             .auth
-            .sign_outgoing_message(msg, client_transmit.from)
+            .sign_outgoing_message(msg, client_transmit.from, now)
             .unwrap();
         Ok(Transmit::new(
             msg.finish(),
@@ -1452,6 +1566,7 @@ impl TurnServerProtocol {
                             &mut self.auth,
                             transmit.data,
                             transmit.from,
+                            now,
                         ));
                     };
 
@@ -1464,6 +1579,7 @@ impl TurnServerProtocol {
                             &mut self.auth,
                             transmit.data,
                             transmit.from,
+                            now,
                         ));
                     }
 
@@ -1471,6 +1587,7 @@ impl TurnServerProtocol {
                         &mut self.auth,
                         transmit.data,
                         transmit.from,
+                        now,
                     ))
                 }
             }
@@ -1678,6 +1795,7 @@ impl TurnServerProtocol {
         to: SocketAddr,
         connection_id: u32,
         peer_addr: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let transaction_id = TransactionId::generate();
         let connection_id = ConnectionId::new(connection_id);
@@ -1694,7 +1812,7 @@ impl TurnServerProtocol {
         );
         response.add_attribute(&connection_id).unwrap();
         response.add_attribute(&peer_addr).unwrap();
-        let mut response = auth.sign_outgoing_message(response, to).unwrap();
+        let mut response = auth.sign_outgoing_message(response, to, now).unwrap();
         response.add_fingerprint().unwrap();
         response
     }
@@ -2111,6 +2229,7 @@ impl TurnServerApi for TurnServer {
                                         client.remote_addr,
                                         connection_id,
                                         transmit.from,
+                                        now,
                                     );
                                     (allocation, msg, client.local_addr, client.remote_addr)
                                 })
@@ -2586,6 +2705,7 @@ impl TurnServerApi for TurnServer {
                             let response = pending.as_timeout_or_failure_response(
                                 &mut self.protocol.auth,
                                 pending.client_control_addr,
+                                now,
                             );
                             self.protocol.pending_transmits.push_back(Transmit::new(
                                 response.finish(),
@@ -2974,7 +3094,7 @@ impl TurnServerApi for TurnServer {
         let builder = self
             .protocol
             .auth
-            .sign_outgoing_message(builder, to)
+            .sign_outgoing_message(builder, to, now)
             .unwrap();
         let msg = builder.finish();
 
@@ -3085,7 +3205,7 @@ impl TurnServerApi for TurnServer {
         let mut response = self
             .protocol
             .auth
-            .sign_outgoing_message(response, client_addr)
+            .sign_outgoing_message(response, client_addr, now)
             .unwrap();
         response.add_fingerprint().unwrap();
         if socket_addr.is_ok() && response.has_class(MessageClass::Success) {
@@ -3152,6 +3272,7 @@ impl PendingTcpConnect {
         &self,
         auth: &mut LongTermServerAuth,
         to: SocketAddr,
+        now: Instant,
     ) -> MessageWriteVec {
         let error = ErrorCode::builder(ErrorCode::CONNECTION_TIMEOUT_OR_FAILURE)
             .build()
@@ -3166,7 +3287,7 @@ impl PendingTcpConnect {
                     + 8,
             ),
         );
-        let mut response = auth.sign_outgoing_message(response, to).unwrap();
+        let mut response = auth.sign_outgoing_message(response, to, now).unwrap();
         response.add_fingerprint().unwrap();
         response
     }

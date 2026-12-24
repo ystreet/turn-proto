@@ -15,7 +15,7 @@ rust-version = "1.89.0"
 
 [dependencies]
 dimpl = "0.9"
-stun-proto = "2"
+stun-proto = "3"
 turn-client-proto = { version = "0.8.0", path = "../turn-client-proto" }
 tracing = { version = "0.1", default-features = false, features = ["attributes"] }
 

@@ -18,12 +18,12 @@ turn-client-openssl = { version = "0.2.0", path = "../turn-client-openssl" }
 turn-client-rustls = { version = "0.2.0", path = "../turn-client-rustls" }
 
 clap = {version = "4", features = ["derive"]}
-stun-proto = "2"
+stun-proto = "3"
 tracing = { version = "0.1", default-features = false, features = ["attributes", "std"]}
 tracing-subscriber = "0.3"
 
 rustls = { version = "0.23", features = ["ring"]}
-rustls-platform-verifier = "0.6"
+rustls-platform-verifier = "0.7"
 
 [dev-dependencies]
 
